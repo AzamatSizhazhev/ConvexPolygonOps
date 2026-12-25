@@ -13,7 +13,7 @@ struct Point {
 using Polygon = std::vector<Point>;
 
 std::vector<Point> convexHull(std::vector<Point> pts);
-Polygon convexUnion(const Polygon &a, const Polygon &b);
+std::vector<Polygon> convexDifference(const Polygon &a, const Polygon &b);
 
 }
 

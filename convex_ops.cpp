@@ -41,11 +41,6 @@ std::vector<Point> convexHull(std::vector<Point> pts)
     return lower;
 }
 
-static double orient(const Point &a, const Point &b, const Point &c)
-{
-    return cross(a, b, c);
-}
-
 static double segIntersectParam(const Point &a, const Point &b, const Point &c, const Point &d, Point &out)
 {
     Point r{b.x - a.x, b.y - a.y};
@@ -81,7 +76,7 @@ static void splitEdges(Polygon &poly, const Polygon &other)
                 cuts.push_back({t, ip});
         }
 
-        std::sort(cuts.begin(), cuts.end(), [](auto &p, auto &q) { return p.first < q.first; });
+        std::sort(cuts.begin(), cuts.end(), [](const auto &p, const auto &q) { return p.first < q.first; });
         for (const auto &c : cuts) result.push_back(c.second);
     }
     poly = result;
@@ -118,81 +113,92 @@ struct Edge {
     Point a, b;
 };
 
-static Polygon buildUnionBoundary(const Polygon &a, const Polygon &b)
+static std::vector<Polygon> buildDifference(const Polygon &a, const Polygon &b)
 {
+    if (a.size() < 3) return {};
+    if (b.size() < 3) return {a};
+
     Polygon pa = a, pb = b;
     splitEdges(pa, b);
     splitEdges(pb, a);
 
-    std::vector<Edge> allEdges;
-    for (size_t i = 0; i < pa.size(); ++i)
-        allEdges.push_back({pa[i], pa[(i + 1) % pa.size()]});
-    for (size_t i = 0; i < pb.size(); ++i)
-        allEdges.push_back({pb[i], pb[(i + 1) % pb.size()]});
+    std::vector<Edge> kept;
 
-    std::vector<Edge> keep;
-    for (const Edge &e : allEdges) {
-        Point mid = midpoint(e.a, e.b);
+    for (size_t i = 0; i < pa.size(); ++i) {
+        Point p1 = pa[i];
+        Point p2 = pa[(i + 1) % pa.size()];
+        Point mid = midpoint(p1, p2);
+
+        bool inB = pointInPolygon(mid, b);
+        bool onB = false;
+        for (size_t j = 0; j < b.size(); ++j)
+            if (pointOnSegment(mid, b[j], b[(j + 1) % b.size()])) { onB = true; break; }
+
+        if (!inB && !onB)
+            kept.push_back({p1, p2});
+    }
+
+    for (size_t i = 0; i < pb.size(); ++i) {
+        Point p1 = pb[i];
+        Point p2 = pb[(i + 1) % pb.size()];
+        Point mid = midpoint(p1, p2);
 
         bool inA = pointInPolygon(mid, a);
-        bool inB = pointInPolygon(mid, b);
+        bool onA = false;
+        for (size_t j = 0; j < a.size(); ++j)
+            if (pointOnSegment(mid, a[j], a[(j + 1) % a.size()])) { onA = true; break; }
 
-        bool onBoundaryA = false;
-        for (size_t i = 0; i < a.size(); ++i)
-            if (pointOnSegment(mid, a[i], a[(i + 1) % a.size()])) onBoundaryA = true;
-        bool onBoundaryB = false;
-        for (size_t i = 0; i < b.size(); ++i)
-            if (pointOnSegment(mid, b[i], b[(i + 1) % b.size()])) onBoundaryB = true;
-
-        // Ребро остаётся, если середина не внутри другого многоугольника
-        // (внутри и не на границе).
-        bool insideA = inA && !onBoundaryA;
-        bool insideB = inB && !onBoundaryB;
-
-        if (!insideA && !insideB)
-            keep.push_back(e);
+        if (inA && !onA)
+            kept.push_back({p2, p1});
     }
 
-    if (keep.empty()) return {};
+    if (kept.empty()) return {};
 
-    // Собираем рёбра в один или несколько контуров; для выпуклых многоугольников
-    // объединение даёт один контур.
-    Polygon loop;
-    Edge cur = keep[0];
-    loop.push_back(cur.a);
-    loop.push_back(cur.b);
-    keep.erase(keep.begin());
+    std::vector<Polygon> loops;
+    std::vector<bool> used(kept.size(), false);
 
-    bool progress = true;
-    while (!keep.empty() && progress) {
-        progress = false;
-        for (size_t i = 0; i < keep.size(); ++i) {
-            if (eq(loop.back(), keep[i].a)) {
-                loop.push_back(keep[i].b);
-                keep.erase(keep.begin() + i);
-                progress = true;
-                break;
-            }
-            if (eq(loop.back(), keep[i].b)) {
-                loop.push_back(keep[i].a);
-                keep.erase(keep.begin() + i);
-                progress = true;
-                break;
+    for (size_t start = 0; start < kept.size(); ++start) {
+        if (used[start]) continue;
+        Polygon loop;
+        loop.push_back(kept[start].a);
+        loop.push_back(kept[start].b);
+        used[start] = true;
+
+        bool progress = true;
+        while (progress) {
+            progress = false;
+            for (size_t i = 0; i < kept.size(); ++i) {
+                if (used[i]) continue;
+                if (eq(loop.back(), kept[i].a)) {
+                    loop.push_back(kept[i].b);
+                    used[i] = true;
+                    progress = true;
+                    break;
+                }
+                if (eq(loop.back(), kept[i].b)) {
+                    loop.push_back(kept[i].a);
+                    used[i] = true;
+                    progress = true;
+                    break;
+                }
             }
         }
+
+        if (loop.size() > 1 && eq(loop.front(), loop.back()))
+            loop.pop_back();
+
+        if (loop.size() >= 3)
+            loops.push_back(loop);
     }
 
-    if (loop.size() > 1 && eq(loop.front(), loop.back()))
-        loop.pop_back();
-
-    return loop;
+    return loops;
 }
 
-Polygon convexUnion(const Polygon &a, const Polygon &b)
+std::vector<Polygon> convexDifference(const Polygon &a, const Polygon &b)
 {
-    if (a.empty()) return b;
-    if (b.empty()) return a;
-    return buildUnionBoundary(a, b);
+    if (a.size() < 3) return {};
+    if (b.size() < 3) return {a};
+    return buildDifference(a, b);
 }
 
 }

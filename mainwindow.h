@@ -27,7 +27,7 @@ protected:
     bool eventFilter(QObject *obj, QEvent *event) override;
 
 private slots:
-    void computeUnion();
+    void computeDifference();
     void nextPolygon();
     void clearAll();
 
@@ -42,7 +42,7 @@ private:
     std::vector<QGraphicsEllipseItem*> itemsA, itemsB;
     QGraphicsPolygonItem *polyA = nullptr;
     QGraphicsPolygonItem *polyB = nullptr;
-    QGraphicsPathItem *resultItem = nullptr;
+    std::vector<QGraphicsPathItem*> resultItems;
 
     int stage = 0;
     QPointF toMath(const QPointF &p) const;
