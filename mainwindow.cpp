@@ -7,6 +7,7 @@
 #include <QPainter>
 #include <QPen>
 #include <QBrush>
+#include <QPainterPath>
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -21,12 +22,12 @@ MainWindow::MainWindow(QWidget *parent)
     mainLayout->addWidget(view, 1);
 
     auto *controls = new QHBoxLayout();
-    auto *btnInter = new QPushButton("A ∩ B", this);
+    auto *btnUnion = new QPushButton("A ∪ B", this);
     auto *btnNext = new QPushButton("Следующий многоугольник", this);
     auto *btnClear = new QPushButton("Очистить", this);
     labelInfo = new QLabel("Кликами рисуем A, затем B", this);
 
-    controls->addWidget(btnInter);
+    controls->addWidget(btnUnion);
     controls->addWidget(btnNext);
     controls->addWidget(btnClear);
     controls->addStretch();
@@ -41,7 +42,7 @@ MainWindow::MainWindow(QWidget *parent)
     view->setRenderHint(QPainter::Antialiasing);
     view->viewport()->installEventFilter(this);
 
-    connect(btnInter, &QPushButton::clicked, this, &MainWindow::computeIntersection);
+    connect(btnUnion, &QPushButton::clicked, this, &MainWindow::computeUnion);
     connect(btnNext, &QPushButton::clicked, this, &MainWindow::nextPolygon);
     connect(btnClear, &QPushButton::clicked, this, &MainWindow::clearAll);
 
@@ -84,7 +85,7 @@ void MainWindow::nextPolygon()
         auto hullB = geometry::convexHull(ptsB);
         drawPolygon(hullB, polyB, QColor(230, 90, 20), QColor(230, 90, 20, 60));
         stage = 2;
-        labelInfo->setText("Готово: нажмите A ∩ B");
+        labelInfo->setText("Готово: нажмите A ∪ B");
     }
 }
 
@@ -105,15 +106,26 @@ void MainWindow::clearResult()
     if (resultItem) { scene->removeItem(resultItem); delete resultItem; resultItem = nullptr; }
 }
 
-void MainWindow::computeIntersection()
+void MainWindow::computeUnion()
 {
     clearResult();
     auto hullA = geometry::convexHull(ptsA);
     auto hullB = geometry::convexHull(ptsB);
-    auto res = geometry::convexIntersection(hullA, hullB);
-    drawPolygon(res, resultItem, QColor(200, 40, 40), QColor(200, 40, 40, 110));
-    if (resultItem) resultItem->setZValue(1);
-    labelInfo->setText(QString("A ∩ B: вершин %1").arg(res.size()));
+    auto res = geometry::convexUnion(hullA, hullB);
+    if (res.size() < 3) {
+        labelInfo->setText("A ∪ B: пусто");
+        return;
+    }
+
+    QPainterPath path;
+    QPolygonF qp;
+    for (const auto &p : res) qp << toScreen(QPointF(p.x, p.y));
+    path.addPolygon(qp);
+    path.closeSubpath();
+
+    resultItem = scene->addPath(path, QPen(QColor(200, 40, 40), 2), QBrush(QColor(200, 40, 40, 110)));
+    resultItem->setZValue(1);
+    labelInfo->setText(QString("A ∪ B: вершин %1").arg(res.size()));
 }
 
 void MainWindow::clearAll()
@@ -121,7 +133,8 @@ void MainWindow::clearAll()
     scene->clear();
     ptsA.clear(); ptsB.clear();
     itemsA.clear(); itemsB.clear();
-    polyA = polyB = resultItem = nullptr;
+    polyA = polyB = nullptr;
+    resultItem = nullptr;
     stage = 0;
     labelInfo->setText("Кликами рисуем A, затем B");
 }

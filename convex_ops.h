@@ -10,8 +10,10 @@ struct Point {
     double y = 0;
 };
 
+using Polygon = std::vector<Point>;
+
 std::vector<Point> convexHull(std::vector<Point> pts);
-std::vector<Point> convexIntersection(const std::vector<Point> &a, const std::vector<Point> &b);
+Polygon convexUnion(const Polygon &a, const Polygon &b);
 
 }
 

@@ -41,47 +41,158 @@ std::vector<Point> convexHull(std::vector<Point> pts)
     return lower;
 }
 
-static bool insideHalfPlane(const Point &p, const Point &a, const Point &b)
+static double orient(const Point &a, const Point &b, const Point &c)
 {
-    return cross(a, b, p) >= -1e-9;
+    return cross(a, b, c);
 }
 
-std::vector<Point> convexIntersection(const std::vector<Point> &subject, const std::vector<Point> &clip)
+static double segIntersectParam(const Point &a, const Point &b, const Point &c, const Point &d, Point &out)
 {
-    if (subject.size() < 3 || clip.size() < 3) return {};
-    std::vector<Point> output = subject;
+    Point r{b.x - a.x, b.y - a.y};
+    Point s{d.x - c.x, d.y - c.y};
+    double rxs = r.x * s.y - r.y * s.x;
+    if (std::fabs(rxs) < 1e-12) return -1.0;
 
-    for (size_t i = 0; i < clip.size() && !output.empty(); ++i) {
-        const Point &a = clip[i];
-        const Point &b = clip[(i + 1) % clip.size()];
-        std::vector<Point> input = output;
-        output.clear();
+    Point qp{c.x - a.x, c.y - a.y};
+    double t = (qp.x * s.y - qp.y * s.x) / rxs;
+    double u = (qp.x * r.y - qp.y * r.x) / rxs;
+    if (t >= -1e-9 && t <= 1.0 + 1e-9 && u >= -1e-9 && u <= 1.0 + 1e-9) {
+        out = {a.x + t * r.x, a.y + t * r.y};
+        return t;
+    }
+    return -1.0;
+}
 
-        for (size_t j = 0; j < input.size(); ++j) {
-            const Point &cur = input[j];
-            const Point &prev = input[(j + input.size() - 1) % input.size()];
-            bool curIn = insideHalfPlane(cur, a, b);
-            bool prevIn = insideHalfPlane(prev, a, b);
+static void splitEdges(Polygon &poly, const Polygon &other)
+{
+    Polygon result;
+    for (size_t i = 0; i < poly.size(); ++i) {
+        Point a = poly[i];
+        Point b = poly[(i + 1) % poly.size()];
+        std::vector<std::pair<double, Point>> cuts;
+        cuts.push_back({0.0, a});
 
-            if (curIn) {
-                if (!prevIn) {
-                    double d1 = cross(a, b, prev);
-                    double d2 = cross(a, b, cur);
-                    double t = d1 / (d1 - d2);
-                    output.push_back({prev.x + t * (cur.x - prev.x),
-                                      prev.y + t * (cur.y - prev.y)});
-                }
-                output.push_back(cur);
-            } else if (prevIn) {
-                double d1 = cross(a, b, prev);
-                double d2 = cross(a, b, cur);
-                double t = d1 / (d1 - d2);
-                output.push_back({prev.x + t * (cur.x - prev.x),
-                                  prev.y + t * (cur.y - prev.y)});
+        for (size_t j = 0; j < other.size(); ++j) {
+            Point c = other[j];
+            Point d = other[(j + 1) % other.size()];
+            Point ip;
+            double t = segIntersectParam(a, b, c, d, ip);
+            if (t > 1e-9 && t < 1.0 - 1e-9)
+                cuts.push_back({t, ip});
+        }
+
+        std::sort(cuts.begin(), cuts.end(), [](auto &p, auto &q) { return p.first < q.first; });
+        for (const auto &c : cuts) result.push_back(c.second);
+    }
+    poly = result;
+}
+
+static Point midpoint(const Point &a, const Point &b)
+{
+    return {(a.x + b.x) * 0.5, (a.y + b.y) * 0.5};
+}
+
+static bool pointInPolygon(const Point &p, const Polygon &poly)
+{
+    bool inside = false;
+    for (size_t i = 0, j = poly.size() - 1; i < poly.size(); j = i++) {
+        const Point &a = poly[i];
+        const Point &b = poly[j];
+        bool intersect = ((a.y > p.y) != (b.y > p.y)) &&
+                         (p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y + 1e-30) + a.x);
+        if (intersect) inside = !inside;
+    }
+    return inside;
+}
+
+static bool pointOnSegment(const Point &p, const Point &a, const Point &b)
+{
+    double c = cross(a, b, p);
+    if (std::fabs(c) > 1e-7) return false;
+    double minX = std::min(a.x, b.x) - 1e-7, maxX = std::max(a.x, b.x) + 1e-7;
+    double minY = std::min(a.y, b.y) - 1e-7, maxY = std::max(a.y, b.y) + 1e-7;
+    return p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY;
+}
+
+struct Edge {
+    Point a, b;
+};
+
+static Polygon buildUnionBoundary(const Polygon &a, const Polygon &b)
+{
+    Polygon pa = a, pb = b;
+    splitEdges(pa, b);
+    splitEdges(pb, a);
+
+    std::vector<Edge> allEdges;
+    for (size_t i = 0; i < pa.size(); ++i)
+        allEdges.push_back({pa[i], pa[(i + 1) % pa.size()]});
+    for (size_t i = 0; i < pb.size(); ++i)
+        allEdges.push_back({pb[i], pb[(i + 1) % pb.size()]});
+
+    std::vector<Edge> keep;
+    for (const Edge &e : allEdges) {
+        Point mid = midpoint(e.a, e.b);
+
+        bool inA = pointInPolygon(mid, a);
+        bool inB = pointInPolygon(mid, b);
+
+        bool onBoundaryA = false;
+        for (size_t i = 0; i < a.size(); ++i)
+            if (pointOnSegment(mid, a[i], a[(i + 1) % a.size()])) onBoundaryA = true;
+        bool onBoundaryB = false;
+        for (size_t i = 0; i < b.size(); ++i)
+            if (pointOnSegment(mid, b[i], b[(i + 1) % b.size()])) onBoundaryB = true;
+
+        // Ребро остаётся, если середина не внутри другого многоугольника
+        // (внутри и не на границе).
+        bool insideA = inA && !onBoundaryA;
+        bool insideB = inB && !onBoundaryB;
+
+        if (!insideA && !insideB)
+            keep.push_back(e);
+    }
+
+    if (keep.empty()) return {};
+
+    // Собираем рёбра в один или несколько контуров; для выпуклых многоугольников
+    // объединение даёт один контур.
+    Polygon loop;
+    Edge cur = keep[0];
+    loop.push_back(cur.a);
+    loop.push_back(cur.b);
+    keep.erase(keep.begin());
+
+    bool progress = true;
+    while (!keep.empty() && progress) {
+        progress = false;
+        for (size_t i = 0; i < keep.size(); ++i) {
+            if (eq(loop.back(), keep[i].a)) {
+                loop.push_back(keep[i].b);
+                keep.erase(keep.begin() + i);
+                progress = true;
+                break;
+            }
+            if (eq(loop.back(), keep[i].b)) {
+                loop.push_back(keep[i].a);
+                keep.erase(keep.begin() + i);
+                progress = true;
+                break;
             }
         }
     }
-    return output;
+
+    if (loop.size() > 1 && eq(loop.front(), loop.back()))
+        loop.pop_back();
+
+    return loop;
+}
+
+Polygon convexUnion(const Polygon &a, const Polygon &b)
+{
+    if (a.empty()) return b;
+    if (b.empty()) return a;
+    return buildUnionBoundary(a, b);
 }
 
 }

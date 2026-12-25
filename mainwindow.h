@@ -5,6 +5,7 @@
 #include <QGraphicsScene>
 #include <QGraphicsEllipseItem>
 #include <QGraphicsPolygonItem>
+#include <QGraphicsPathItem>
 #include <QGraphicsView>
 #include <QPushButton>
 #include <QLabel>
@@ -26,7 +27,7 @@ protected:
     bool eventFilter(QObject *obj, QEvent *event) override;
 
 private slots:
-    void computeIntersection();
+    void computeUnion();
     void nextPolygon();
     void clearAll();
 
@@ -41,7 +42,7 @@ private:
     std::vector<QGraphicsEllipseItem*> itemsA, itemsB;
     QGraphicsPolygonItem *polyA = nullptr;
     QGraphicsPolygonItem *polyB = nullptr;
-    QGraphicsPolygonItem *resultItem = nullptr;
+    QGraphicsPathItem *resultItem = nullptr;
 
     int stage = 0;
     QPointF toMath(const QPointF &p) const;
